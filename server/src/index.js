@@ -143,7 +143,8 @@ app.post('/api/portfolio-batches/:batchId/prepare', async (req, res) => {
           email: draft.email
         });
         draft.fillResult = fillResult;
-        draft.status = 'form_filled';
+        if (fillResult.status === 'filled') draft.status = 'form_filled';
+        else { draft.status = 'opened'; draft.fillError = fillResult.message || 'Nenhum campo encontrado'; }
       } catch (fillErr) {
         draft.fillError = fillErr.message;
         draft.status = 'opened';

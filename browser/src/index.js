@@ -70,7 +70,11 @@ app.post('/profiles/:id/fill-portfolio-form', async (q, r) => {
       return false;
     };
 
+    const byLabel = (...names) => names.map(n =>
+      `xpath=//label[normalize-space(.)="${n}"]//input | //input[@id=//label[normalize-space(.)="${n}"]/@for]`);
+
     const nameFilled = await fillField([
+      ...byLabel('Tên hồ sơ doanh nghiệp', 'Business portfolio name', 'Business name', 'Nome do portfólio empresarial', 'Nome da empresa'),
       'input[name="business_name"]',
       'input[aria-label*="business name" i]',
       'input[aria-label*="nome do portfólio" i]',
@@ -83,6 +87,7 @@ app.post('/profiles/:id/fill-portfolio-form', async (q, r) => {
     ], portfolioName);
 
     const firstFilled = await fillField([
+      ...byLabel('Tên', 'First name', 'Nome', 'Primeiro nome'),
       'input[name="first_name"]',
       'input[aria-label*="first name" i]',
       'input[aria-label*="nome" i]',
@@ -91,6 +96,7 @@ app.post('/profiles/:id/fill-portfolio-form', async (q, r) => {
     ], firstName);
 
     const lastFilled = await fillField([
+      ...byLabel('Họ', 'Last name', 'Sobrenome'),
       'input[name="last_name"]',
       'input[aria-label*="last name" i]',
       'input[aria-label*="sobrenome" i]',
@@ -99,6 +105,7 @@ app.post('/profiles/:id/fill-portfolio-form', async (q, r) => {
     ], lastName);
 
     const emailFilled = await fillField([
+      ...byLabel('Email doanh nghiệp', 'Business email', 'E-mail comercial', 'Email comercial'),
       'input[name="email"]',
       'input[type="email"]',
       'input[aria-label*="email" i]',
@@ -106,19 +113,51 @@ app.post('/profiles/:id/fill-portfolio-form', async (q, r) => {
       'input[placeholder*="email" i]'
     ], email);
 
+    let [n1, n2, n3, n4] = [nameFilled, firstFilled, lastFilled, emailFilled];
+    if (!(n1 || n2 || n3 || n4)) {
+      const boxes = page.locator('input[type="text"]:visible');
+      if (await boxes.count() === 4) {
+        const vals = [portfolioName, firstName, lastName, email];
+        for (let i = 0; i < 4; i++) { await boxes.nth(i).click({ clickCount: 3 }); await boxes.nth(i).fill(''); await boxes.nth(i).type(vals[i], { delay: 40 }); }
+        [n1, n2, n3, n4] = [true, true, true, true];
+      }
+    }
+    const anyFilled = n1 || n2 || n3 || n4;
     r.json({
-      status: 'filled',
+      status: anyFilled ? 'filled' : 'not_found',
       fields: {
-        portfolioName: nameFilled,
-        firstName: firstFilled,
-        lastName: lastFilled,
-        email: emailFilled
+        portfolioName: n1,
+        firstName: n2,
+        lastName: n3,
+        email: n4
       },
-      message: 'Campos preenchidos quando encontrados. Verifique na tela e clique em Criar se necessário.'
+      message: anyFilled ? 'Campos preenchidos quando encontrados. Verifique na tela e clique em Criar se necessário.' : 'Nenhum campo do formulário foi encontrado. Abra o formulário de criação do portfólio no perfil e preencha manualmente.'
     });
   } catch (e) {
     r.status(500).json({ error: e.message });
   }
+});
+
+// ========== Diagnóstico (somente leitura): lista os campos visíveis da página aberta ==========
+// Não devolve valores digitados, nem cookies, nem o conteúdo da página: só atributos de campos e botões.
+app.get('/profiles/:id/inspect-form', async (q, r) => {
+  const s = sessions.get(q.params.id);
+  if (!s) return r.status(404).json({ error: 'Perfil não está em execução' });
+  try {
+    const page = s.page;
+    const u = new URL(page.url());
+    const fields = await page.evaluate(() => {
+      const vis = el => { const b = el.getBoundingClientRect(); const st = getComputedStyle(el); return b.width > 0 && b.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
+      const lab = el => (el.labels && el.labels[0]?.innerText) || el.closest('label')?.innerText || '';
+      return [...document.querySelectorAll('input,textarea,select,[role="textbox"],[contenteditable="true"],button,[role="button"]')]
+        .filter(vis).slice(0, 60).map(el => ({
+          tag: el.tagName.toLowerCase(), type: el.getAttribute('type') || '', name: el.getAttribute('name') || '', id: el.id || '',
+          ariaLabel: el.getAttribute('aria-label') || '', placeholder: el.getAttribute('placeholder') || '', role: el.getAttribute('role') || '',
+          label: lab(el).slice(0, 60), text: (el.tagName === 'BUTTON' || el.getAttribute('role') === 'button') ? (el.innerText || '').slice(0, 50) : ''
+        }));
+    });
+    r.json({ host: u.hostname, path: u.pathname, title: (await page.title()).slice(0, 80), count: fields.length, fields });
+  } catch (e) { r.status(500).json({ error: e.message }); }
 });
 
 app.listen(port,()=>console.log('Browser service on',port));
