@@ -3,6 +3,7 @@ import cors from 'cors';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { registerAi } from './ai.js';
 
 const app = express();
 const port = +(process.env.PORT || 4000);
@@ -176,5 +177,6 @@ app.post('/api/portfolio-drafts/:id/record-result', async (req, res) => {
 app.get('/api/tasks', (_, res) => res.json(tasks));
 app.get('/api/audit', (_, res) => res.json(audit));
 
+registerAi(app, { dataDir: DATA_DIR, log });
 await loadDrafts();
 app.listen(port, () => console.log(`BM Automation API v0.4 on ${port}`));

@@ -1,0 +1,6 @@
+.env
+node_modules/
+data/
+*.bak-ai
+*.log
+.DS_Store
