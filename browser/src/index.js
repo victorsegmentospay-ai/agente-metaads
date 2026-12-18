@@ -73,6 +73,13 @@ app.post('/profiles/:id/fill-portfolio-form', async (q, r) => {
     const byLabel = (...names) => names.map(n =>
       `xpath=//label[normalize-space(.)="${n}"]//input | //input[@id=//label[normalize-space(.)="${n}"]/@for]`);
 
+    // O Meta abre o formulário sozinho (modal) alguns segundos depois do Business Home carregar: espera até 25 s.
+    await Promise.any([
+      ...byLabel('Tên hồ sơ doanh nghiệp', 'Business portfolio name', 'Business name', 'Nome do portfólio empresarial', 'Nome da empresa')
+        .map(sel => page.locator(sel).first().waitFor({ state: 'visible', timeout: 25000 })),
+      page.locator('input[type="text"]:visible').nth(3).waitFor({ state: 'visible', timeout: 25000 })
+    ]).catch(() => {});
+
     const nameFilled = await fillField([
       ...byLabel('Tên hồ sơ doanh nghiệp', 'Business portfolio name', 'Business name', 'Nome do portfólio empresarial', 'Nome da empresa'),
       'input[name="business_name"]',
