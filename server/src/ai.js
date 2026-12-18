@@ -37,11 +37,22 @@ const PROVIDERS = {
     call(messages, system) { return openaiCompatible('https://api.x.ai/v1/chat/completions', env('XAI_API_KEY'), this.model(), messages, system); }
   }
 };
+const ollamaUrl = () => env('OLLAMA_URL') || 'http://localhost:11434';
+const ollamaProvider = (label, modelVar, fallbackModel) => ({
+  label, keyVar: null,
+  model: () => env(modelVar) || fallbackModel,
+  call(messages, system) { return openaiCompatible(`${ollamaUrl()}/v1/chat/completions`, '', this.model(), messages, system); },
+  async available() {
+    try { return (await fetch(`${ollamaUrl()}/api/version`, { signal: AbortSignal.timeout(1500) })).ok; } catch { return false; }
+  }
+});
+PROVIDERS.local = ollamaProvider('Local (Qwen)', 'OLLAMA_MODEL', 'qwen3:14b');
+PROVIDERS.llama = ollamaProvider('Local (Llama)', 'OLLAMA_MODEL_2', 'llama3.1:8b');
 
 async function openaiCompatible(url, key, model, messages, system) {
   const r = await fetch(url, {
     method: 'POST', signal: AbortSignal.timeout(TIMEOUT_MS),
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+    headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
     body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, ...messages] })
   });
   const j = await r.json().catch(() => ({}));
@@ -76,8 +87,8 @@ export function registerAi(app, { dataDir, log }) {
   }).catch(() => {}));
   const ready = load();
 
-  app.get('/api/ai/providers', (_, res) => res.json(Object.entries(PROVIDERS).map(([id, p]) =>
-    ({ id, label: p.label, model: p.model(), configured: !!env(p.keyVar), keyVar: p.keyVar }))));
+  app.get('/api/ai/providers', async (_, res) => res.json(await Promise.all(Object.entries(PROVIDERS).map(async ([id, p]) =>
+    ({ id, label: p.label, model: p.model(), configured: p.keyVar ? !!env(p.keyVar) : await p.available(), keyVar: p.keyVar, free: !p.keyVar })))));
 
   app.get('/api/ai/chats', async (_, res) => { await ready; res.json(chats.map(({ id, title, updatedAt, messages }) => ({ id, title, updatedAt, count: messages.length }))); });
   app.get('/api/ai/chats/:id', async (req, res) => {
@@ -93,7 +104,8 @@ export function registerAi(app, { dataDir, log }) {
     if (prompt.length > MAX_PROMPT) return res.status(400).json({ error: `Mensagem acima de ${MAX_PROMPT} caracteres` });
     const ids = [...new Set((Array.isArray(req.body?.providers) ? req.body.providers : []).map(String))];
     if (!ids.length || ids.some(id => !PROVIDERS[id])) return res.status(400).json({ error: 'Escolha ao menos uma IA válida (claude, chatgpt, grok)' });
-    const missing = ids.filter(id => !env(PROVIDERS[id].keyVar));
+    const missing = ids.filter(id => PROVIDERS[id].keyVar && !env(PROVIDERS[id].keyVar));
+    if (ids.some(id => !PROVIDERS[id].keyVar) && !(await PROVIDERS.local.available())) return res.status(400).json({ error: 'Ollama não está respondendo. Abra o app Ollama e tente de novo.' });
     if (missing.length) return res.status(400).json({ error: `Sem chave configurada para: ${missing.map(id => `${PROVIDERS[id].label} (${PROVIDERS[id].keyVar})`).join(', ')}. Coloque no arquivo .env e reinicie a API.` });
 
     let chat = chats.find(c => c.id === req.body?.chatId);
@@ -103,18 +115,31 @@ export function registerAi(app, { dataDir, log }) {
     }
     chat.messages.push({ id: crypto.randomUUID(), role: 'user', content: prompt, at: new Date().toISOString() });
     const snapshot = { ...chat, messages: [...chat.messages] };
-    const results = await Promise.all(ids.map(async id => {
+    const ask = async id => {
       try {
-        const content = (await PROVIDERS[id].call(buildMessages(snapshot, id), SYSTEM)).trim() || '(resposta vazia)';
+        const content = (await PROVIDERS[id].call(buildMessages(snapshot, id), SYSTEM)).trim();
+        if (!content) throw new Error('resposta vazia');
         return { id: crypto.randomUUID(), role: 'assistant', provider: id, model: PROVIDERS[id].model(), content, at: new Date().toISOString() };
       } catch (e) {
         return { id: crypto.randomUUID(), role: 'assistant', provider: id, error: true, content: `Erro: ${String(e.message).slice(0, 300)}`, at: new Date().toISOString() };
       }
-    }));
+    };
+    const mode = req.body?.mode === 'fallback' ? 'fallback' : 'all';
+    let results;
+    if (mode === 'fallback') {
+      // Reserva automática: tenta na ordem do painel; só passa à próxima se a anterior FALHAR
+      // tecnicamente (erro, limite de uso, indisponível). Uma resposta recusando o pedido é
+      // mostrada como está e NÃO é reenviada a outra IA.
+      results = [];
+      for (const id of Object.keys(PROVIDERS).filter(k => ids.includes(k))) {
+        const r = await ask(id); results.push(r);
+        if (!r.error) break;
+      }
+    } else results = await Promise.all(ids.map(ask));
     chat.messages.push(...results.filter(r => !r.error));
     chat.updatedAt = new Date().toISOString();
     await save();
-    log('ai.chat', { chatId: chat.id, providers: ids, failed: results.filter(r => r.error).length });
+    log('ai.chat', { chatId: chat.id, mode, providers: ids, failed: results.filter(r => r.error).length });
     res.json({ chatId: chat.id, replies: results });
   });
 }
