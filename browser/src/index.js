@@ -1,0 +1,15 @@
+import express from 'express';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {chromium} from 'playwright';
+const app=express(); app.use(express.json({limit:'100kb'}));
+const root=process.env.PROFILE_ROOT||'/data/profiles', sessions=new Map(), port=+(process.env.PORT||4100);
+const valid=id=>/^[a-zA-Z0-9_-]{3,64}$/.test(id);
+const allowed=url=>{try{return ['facebook.com','www.facebook.com','business.facebook.com'].includes(new URL(url).hostname)}catch{return false}};
+app.get('/health',(_,r)=>r.json({status:'ok'}));
+app.get('/profiles',async(_,r)=>{await fs.mkdir(root,{recursive:true});const ds=await fs.readdir(root,{withFileTypes:true});const out=[];for(const d of ds)if(d.isDirectory()&&valid(d.name)){let m={id:d.name,label:d.name};try{m=JSON.parse(await fs.readFile(path.join(root,d.name,'profile.json')))}catch{}out.push({...m,status:sessions.has(d.name)?'running':'stopped'})}r.json(out)});
+app.post('/profiles',async(q,r)=>{const {id,label}=q.body||{};if(!valid(id))return r.status(400).json({error:'ID inválido'});const dir=path.join(root,id);await fs.mkdir(dir,{recursive:true});try{await fs.writeFile(path.join(dir,'profile.json'),JSON.stringify({id,label:String(label||id),createdAt:new Date().toISOString()}),{flag:'wx'})}catch(e){if(e.code!=='EEXIST')throw e}r.status(201).json({id,label:label||id,status:'stopped'})});
+app.post('/profiles/:id/start',async(q,r)=>{const id=q.params.id;if(!valid(id))return r.status(400).json({error:'ID inválido'});if(sessions.has(id))return r.json({id,status:'running'});try{const ctx=await chromium.launchPersistentContext(path.join(root,id),{headless:false,viewport:null,args:['--no-sandbox','--disable-dev-shm-usage']});const page=ctx.pages()[0]||await ctx.newPage();sessions.set(id,{ctx,page});r.json({id,status:'running',message:'Faça login manualmente na área de trabalho remota.'})}catch(e){r.status(500).json({error:e.message})}});
+app.post('/profiles/:id/navigate',async(q,r)=>{const s=sessions.get(q.params.id),url=q.body?.url;if(!s)return r.status(404).json({error:'Perfil não está em execução'});if(!allowed(url))return r.status(400).json({error:'Navegação limitada aos domínios oficiais do Facebook'});try{await s.page.goto(url,{waitUntil:'domcontentloaded',timeout:45000});r.json({status:'navigated',url:s.page.url()})}catch(e){r.status(500).json({error:e.message})}});
+app.post('/profiles/:id/stop',async(q,r)=>{const s=sessions.get(q.params.id);if(s){await s.ctx.close();sessions.delete(q.params.id)}r.json({id:q.params.id,status:'stopped'})});
+app.listen(port,()=>console.log('Browser service on',port));
