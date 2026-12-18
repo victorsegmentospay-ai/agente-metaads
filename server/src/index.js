@@ -133,16 +133,43 @@ app.post('/api/portfolio-batches/:batchId/prepare', async (req, res) => {
     try {
       await callBrowser(`/profiles/${draft.profileId}/start`, {});
       await callBrowser(`/profiles/${draft.profileId}/navigate`, { url: 'https://business.facebook.com/' });
-      draft.status = 'opened'; draft.openedAt = new Date().toISOString();
-      results.push({ profileId: draft.profileId, status: 'opened' });
+
+      // Tenta preencher automaticamente o formulário de criação do portfólio
+      try {
+        const fillResult = await callBrowser(`/profiles/${draft.profileId}/fill-portfolio-form`, {
+          portfolioName: draft.portfolioName,
+          firstName: draft.firstName,
+          lastName: draft.lastName,
+          email: draft.email
+        });
+        draft.fillResult = fillResult;
+        draft.status = 'form_filled';
+      } catch (fillErr) {
+        draft.fillError = fillErr.message;
+        draft.status = 'opened';
+      }
+
+      draft.openedAt = new Date().toISOString();
+      results.push({
+        profileId: draft.profileId,
+        status: draft.status,
+        fill: draft.fillResult || null,
+        error: draft.fillError || null
+      });
     } catch (error) {
-      draft.status = 'needs_attention'; draft.error = error.message;
+      draft.status = 'needs_attention';
+      draft.error = error.message;
       results.push({ profileId: draft.profileId, status: 'failed', error: error.message });
     }
   }
   await saveDrafts();
   log('portfolio.batch.prepared', { batchId: req.params.batchId, results });
-  res.json({ batchId: req.params.batchId, results, vncUrl: vnc, message: 'As sessões foram preparadas quando possível. Faça login manualmente em cada perfil e conclua a criação na interface oficial.' });
+  res.json({
+    batchId: req.params.batchId,
+    results,
+    vncUrl: vnc,
+    message: 'Sessões preparadas. O sistema tentou preencher os campos do formulário automaticamente. Verifique na tela remota e clique em Criar se necessário.'
+  });
 });
 
 app.post('/api/portfolio-drafts', async (req, res) => {
@@ -164,6 +191,7 @@ app.post('/api/portfolio-drafts/:id/open', async (req, res) => {
     res.json({ draft, vncUrl: vnc, message: 'Página aberta. Faça login, revise os dados e confirme diretamente na Meta.' });
   } catch (error) { res.status(502).json({ error: error.message }); }
 });
+
 app.post('/api/portfolio-drafts/:id/record-result', async (req, res) => {
   const draft = drafts.find(item => item.id === req.params.id);
   if (!draft) return res.status(404).json({ error: 'Rascunho não encontrado' });
@@ -174,6 +202,7 @@ app.post('/api/portfolio-drafts/:id/record-result', async (req, res) => {
   await saveDrafts(); log('portfolio.result.operator_confirmed', { id: draft.id, profileId: draft.profileId, portfolioId: draft.facebookPortfolioId });
   res.json(draft);
 });
+
 app.get('/api/tasks', (_, res) => res.json(tasks));
 app.get('/api/audit', (_, res) => res.json(audit));
 

@@ -18,6 +18,109 @@ app.post('/profiles',async(q,r)=>{const {id,label}=q.body||{};if(!valid(id))retu
 app.post('/profiles/:id/start',async(q,r)=>{const id=q.params.id;if(!valid(id))return r.status(400).json({error:'ID inválido'});if(sessions.has(id))return r.json({id,status:'running'});try{const ctx=await chromium.launchPersistentContext(path.join(root,id),{headless:false,viewport:null,...(process.env.BROWSER_CHANNEL?{channel:process.env.BROWSER_CHANNEL}:{}),args:['--no-sandbox','--disable-dev-shm-usage']});const page=ctx.pages()[0]||await ctx.newPage();sessions.set(id,{ctx,page});ctx.on('close',()=>sessions.delete(id));r.json({id,status:'running',message:'Faça login manualmente na área de trabalho remota.'})}catch(e){r.status(500).json({error:e.message})}});
 app.post('/profiles/:id/navigate',async(q,r)=>{const s=sessions.get(q.params.id),url=q.body?.url;if(!s)return r.status(404).json({error:'Perfil não está em execução'});if(!allowed(url))return r.status(400).json({error:'Navegação limitada aos domínios oficiais do Facebook'});try{await s.page.goto(url,{waitUntil:'domcontentloaded',timeout:45000});r.json({status:'navigated',url:s.page.url()})}catch(e){r.status(500).json({error:e.message})}});
 app.post('/profiles/:id/stop',async(q,r)=>{const s=sessions.get(q.params.id);if(s){try{await s.ctx.close()}catch{}sessions.delete(q.params.id)}r.json({id:q.params.id,status:'stopped'})});
+// ========== Preencher formulário de criação de Portfólio Empresarial ==========
+app.post('/profiles/:id/fill-portfolio-form', async (q, r) => {
+  const s = sessions.get(q.params.id);
+  if (!s) return r.status(404).json({ error: 'Perfil não está em execução' });
+
+  const { portfolioName, firstName, lastName, email } = q.body || {};
+  if (!portfolioName || !firstName || !lastName || !email) {
+    return r.status(400).json({ error: 'Informe portfolioName, firstName, lastName e email' });
+  }
+
+  try {
+    const page = s.page;
+    await page.waitForTimeout(2000);
+
+    // Tenta encontrar e clicar em "Create a business portfolio" se ainda não estiver no formulário
+    const createButtons = [
+      'text=Create a business portfolio',
+      'text=Criar um portfólio empresarial',
+      'text=Create portfolio',
+      'text=Criar portfólio',
+      '[aria-label*="Create a business portfolio"]',
+      'div[role="button"]:has-text("Create a business portfolio")',
+      'div[role="button"]:has-text("Criar um portfólio")'
+    ];
+
+    for (const sel of createButtons) {
+      try {
+        const btn = page.locator(sel).first();
+        if (await btn.isVisible({ timeout: 1500 })) {
+          await btn.click();
+          await page.waitForTimeout(1500);
+          break;
+        }
+      } catch {}
+    }
+
+    // Preenche os campos (tenta vários seletores comuns da Meta)
+    const fillField = async (selectors, value) => {
+      for (const sel of selectors) {
+        try {
+          const el = page.locator(sel).first();
+          if (await el.isVisible({ timeout: 1200 })) {
+            await el.click({ clickCount: 3 });
+            await el.fill('');
+            await el.type(value, { delay: 40 });
+            return true;
+          }
+        } catch {}
+      }
+      return false;
+    };
+
+    const nameFilled = await fillField([
+      'input[name="business_name"]',
+      'input[aria-label*="business name" i]',
+      'input[aria-label*="nome do portfólio" i]',
+      'input[aria-label*="Business name" i]',
+      'input[placeholder*="business" i]',
+      'input[placeholder*="Business name" i]',
+      'label:has-text("Business name") + input',
+      'label:has-text("Nome") + input',
+      'input[type="text"]'
+    ], portfolioName);
+
+    const firstFilled = await fillField([
+      'input[name="first_name"]',
+      'input[aria-label*="first name" i]',
+      'input[aria-label*="nome" i]',
+      'input[placeholder*="First" i]',
+      'input[name="firstname"]'
+    ], firstName);
+
+    const lastFilled = await fillField([
+      'input[name="last_name"]',
+      'input[aria-label*="last name" i]',
+      'input[aria-label*="sobrenome" i]',
+      'input[placeholder*="Last" i]',
+      'input[name="lastname"]'
+    ], lastName);
+
+    const emailFilled = await fillField([
+      'input[name="email"]',
+      'input[type="email"]',
+      'input[aria-label*="email" i]',
+      'input[aria-label*="e-mail" i]',
+      'input[placeholder*="email" i]'
+    ], email);
+
+    r.json({
+      status: 'filled',
+      fields: {
+        portfolioName: nameFilled,
+        firstName: firstFilled,
+        lastName: lastFilled,
+        email: emailFilled
+      },
+      message: 'Campos preenchidos quando encontrados. Verifique na tela e clique em Criar se necessário.'
+    });
+  } catch (e) {
+    r.status(500).json({ error: e.message });
+  }
+});
+
 app.listen(port,()=>console.log('Browser service on',port));
 
 process.on('unhandledRejection',e=>console.error('unhandledRejection',e?.message||e));process.on('uncaughtException',e=>console.error('uncaughtException',e?.message||e));
