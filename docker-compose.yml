@@ -1,0 +1,29 @@
+services:
+  api:
+    build: ./server
+    environment:
+      PORT: 4000
+      ADMIN_API_KEY: ${ADMIN_API_KEY}
+      BROWSER_CONTROL_URL: http://browser:4100
+      VNC_URL: ${VNC_URL:-http://localhost:6080/vnc.html}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173}
+      DATA_DIR: /data
+    volumes: ["./data/app:/data"]
+    ports: ["4000:4000"]
+    depends_on: [browser]
+  browser:
+    build: ./browser
+    environment:
+      PORT: 4100
+      PROFILE_ROOT: /data/profiles
+      DISPLAY: :0
+    ports: ["6080:6080"]
+    volumes: ["./data/profiles:/data/profiles"]
+    shm_size: "1gb"
+    restart: unless-stopped
+  web:
+    build: ./web
+    environment:
+      VITE_API_URL: http://localhost:4000
+    ports: ["5173:5173"]
+    depends_on: [api]
