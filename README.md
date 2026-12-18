@@ -31,3 +31,6 @@ Not automated: submitting Meta's portfolio creation form, completing identity or
 This is a development scaffold, not production-ready. It uses a single administrative API key and a shared remote desktop endpoint. Do not expose the dashboard, API, or noVNC publicly without authentication and TLS. For production, implement individual login, tenant RBAC, per-user browser isolation, authenticated remote desktop access, encrypted profile storage, backups, CSRF/rate limiting, and audit retention.
 
 Use only profiles and business assets you own or are explicitly authorized to manage, and follow Meta's terms and eligibility rules. This tool does not create Facebook personal accounts or import/extract session cookies or tokens.
+
+## Sincronização automática
+`scripts/auto-sync.sh` envia as mudanças ao GitHub a cada 5 min (launchd, macOS). Ele aborta se achar chaves nas mudanças. Log: `~/Library/Logs/bm-auto-sync.log`.
